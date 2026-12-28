@@ -18,10 +18,12 @@ metrics and one plot. The interactive Streamlit pages come next.
     python examples/01_pure_pursuit.py
     python examples/01_pure_pursuit.py --path figure_eight
     python examples/01_pure_pursuit.py --lookahead 3
-    python examples/01_pure_pursuit.py --lookahead 2 --delay 0
+    python examples/01_pure_pursuit.py --lookahead 2 --delay 0 --offset 0.5
+    python examples/01_pure_pursuit.py --lookahead 2 --delay 0 --offset 1
 
-The first line settles about 6 cm beside the path. The third one weaves.
-The fourth has a lookahead that is unstable with the default 1 s delay.
+The first line settles about 6 cm beside the path. The third one weaves. The
+last two differ only in the starting offset: 0.5 m settles, 1 m loses control
+because the steering hits its rate limit.
 
 ## How it fits together
 

@@ -41,6 +41,12 @@ and the Routh criterion gives a simple rule: stable only if **Ld > v tau**
 safe design rule. Being just above the limit is not enough either: phase margin
 is about 12 degrees at 4 m and 20 degrees at 5 m.
 
+**The stability rule only holds for small errors.** With Ld = 2 m and no dead
+time the rule says stable, and a 0.5 m starting offset does settle. A 1 m offset
+diverges. The larger command pushes the steering into its rate limit, which acts
+like extra lag. Without the rate limit, the 1 m case settles as well. So always
+test with the largest error you expect, not just a small one.
+
 **A steering bias leaves a steady offset.** The vehicle only drives straight if
 the command cancels the bias, and a non-zero command needs a non-zero error:
 
