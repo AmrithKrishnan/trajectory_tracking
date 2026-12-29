@@ -54,6 +54,8 @@ the command cancels the bias, and a non-zero command needs a non-zero error:
 
 That is 62.5 mm at Ld = 5 m. There is no integral action to remove it.
 
+Delay compensation helps here: with it, 2.5 m still settles from a 1 m offset.
+
 **The two failures pull in opposite directions.** Damping wants a long
 lookahead, the offset wants a short one. This is the reason to look at the
 other algorithms.

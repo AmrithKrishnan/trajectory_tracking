@@ -23,18 +23,20 @@ def is_oscillating(t: Array, error: Array, steering_time: float, min_swing: floa
 
     An unstable loop does not always run away: saturation can hold it in a
     steady weave that a simple error threshold misses. This takes the turning
-    points of the error and compares the last three swings, left-to-right and
+    points of the error and compares the last four swings, left-to-right and
     right-to-left. They count as a weave if each is at least `min_swing` metres
     and the last is at least 80% of the first.
 
     Bends also make the error rise and fall, but slowly. Only swings shorter
-    than five times `steering_time` (tau + Td) count. This is a rule of thumb,
+    than five times `steering_time` (tau + Td) count, and the weave must still be
+    going at the end of the run. This is a rule of thumb,
     not a proof of instability.
     """
     peaks, _ = find_peaks(error, prominence=min_swing)
     dips, _ = find_peaks(-error, prominence=min_swing)
-    turns = np.sort(np.concatenate([peaks, dips]))[-4:]
-    if len(turns) < 4 or np.diff(t[turns]).max() > 5 * steering_time:
+    turns = np.sort(np.concatenate([peaks, dips]))[-5:]
+    longest = 5 * steering_time
+    if len(turns) < 5 or np.diff(t[turns]).max() > longest or t[-1] - t[turns[-1]] > longest:
         return False
     swings = np.abs(np.diff(error[turns]))
     return bool(swings.min() >= min_swing and swings[-1] >= 0.8 * swings[0])
