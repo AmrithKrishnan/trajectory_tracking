@@ -103,11 +103,15 @@ def plot_runs(runs: Sequence[PlottedRun], against_distance: bool = False) -> go.
         run, name, color = item.run, item.name, item.color
         horizontal = run.s if against_distance else run.t
         fig.add_trace(_line(run.x, run.y, name, color, "m"), row=1, col=1)
+        ends = [(0, "start", "circle")]
         if run.status not in (Status.OK, Status.OSCILLATING):
+            ends.append((-1, "stopped here", "x"))
+        for i, text, symbol in ends:
             fig.add_trace(
                 go.Scatter(
-                    x=run.x[-1:], y=run.y[-1:], mode="markers", name=name, legendgroup=name, showlegend=False,
-                    marker={"symbol": "x", "size": 12, "color": color}, hovertemplate=run.status.value,
+                    x=[run.x[i]], y=[run.y[i]], mode="markers+text", name=name, legendgroup=name, showlegend=False,
+                    text=[text], textposition="top center", textfont_color=INK, cliponaxis=False,
+                    marker={"symbol": symbol, "size": 11, "color": color}, hovertemplate=text,
                 ),
                 row=1, col=1,
             )  # fmt: skip

@@ -100,3 +100,13 @@ def test_plot_marks_failed_runs():
     runs = [PlottedRun("bad", drive(Scenario(LINE, start=OFFSET), 2.0)), PlottedRun("good", drive(Scenario(LINE), 5.0))]
     names = {trace.name for trace in plot_runs(runs).data}
     assert "bad: DIVERGED" in names and "good" in names
+
+
+def test_plot_labels_where_a_run_starts_and_stops():
+    """A short lookahead loses the circle. The stopping point must not look like the start."""
+    path = Circle().build()
+    run = drive(Scenario(path), 1.0)
+    assert run.status is Status.DIVERGED
+    marks = {trace.text[0]: (trace.x[0], trace.y[0]) for trace in plot_runs([PlottedRun("run", run)]).data if trace.text}
+    assert marks["start"] == (path.at(0).x, path.at(0).y)
+    assert marks["stopped here"] == (run.x[-1], run.y[-1])
