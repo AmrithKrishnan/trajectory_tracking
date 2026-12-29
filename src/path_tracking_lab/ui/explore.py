@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import math
+import re
 import time
 from dataclasses import asdict, dataclass
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
@@ -15,7 +17,7 @@ from path_tracking_lab.observers import OBSERVERS
 from path_tracking_lab.paths import DEFAULT_WAYPOINTS, PATHS, Spline, feasibility
 from path_tracking_lab.plant import ModelParams, PlantParams
 from path_tracking_lab.plotting import RUN_COLORS, PlottedRun, plot_estimates, plot_runs
-from path_tracking_lab.simulator import NoiseParams, RunResult, Scenario, SimParams, StartParams, run_algorithm
+from path_tracking_lab.simulator import NoiseParams, RunResult, Scenario, SimParams, StartParams, TimingParams, run_algorithm
 from path_tracking_lab.status import Status
 from path_tracking_lab.ui.widgets import changed_settings, param_sliders, reset_values, set_values
 
@@ -57,6 +59,15 @@ def _reset_all() -> None:
     # A table can only be cleared by giving it a new key.
     st.session_state["waypoint_version"] = st.session_state.get("waypoint_version", 0) + 1
     st.session_state["model_matches"] = True
+    st.session_state["delay_compensation"] = st.session_state["timing"] = False
+
+
+def _show_notes(controller: str) -> None:
+    """The algorithm's page from docs/, if the package runs from its source folder."""
+    page = Path(__file__).parents[3] / "docs" / "algorithms" / f"{controller}.md"
+    if page.exists():
+        with st.expander(f"About {controller}"):
+            st.markdown(re.sub(r"^# ", "#### ", re.sub(r"^## ", "##### ", page.read_text("utf-8"), flags=re.M), flags=re.M))
 
 
 def _path_controls() -> tuple[str, object]:
@@ -82,9 +93,28 @@ def _sidebar() -> Setup:
     controller = st.selectbox("Controller", list(CONTROLLERS), key="controller")
     with st.expander("Controller parameters", expanded=True):
         controller_params = param_sliders(f"controller.{controller}", CONTROLLERS[controller].Params)
-    observer = st.selectbox("Observer", list(OBSERVERS), key="observer")
+    _show_notes(controller)
+    needs = CONTROLLERS[controller].needs
+    usable = [name for name, cls in OBSERVERS.items() if needs <= cls.provides]
+    if st.session_state.get("observer") not in usable:
+        st.session_state["observer"] = "raw" if "raw" in usable else "kalman"
+    observer = st.selectbox("Observer", usable, key="observer")
+    if len(usable) < len(OBSERVERS):
+        st.caption(f"{controller} needs an estimate of {', '.join(sorted(needs))}, so raw measurements are not offered.")
     with st.expander("Observer parameters"):
         observer_params = param_sliders(f"observer.{observer}", OBSERVERS[observer].Params)
+
+    delay_compensation = st.toggle(
+        "Delay compensation", key="delay_compensation",
+        help="Show the controller where the vehicle will be after the dead time, predicted from past commands.",
+    )  # fmt: skip
+    timing = None
+    if st.toggle(
+        "Time-based tracking", key="timing",
+        help="Off: only be on the path. On: also be at the right point at the right time, by changing speed.",
+    ):  # fmt: skip
+        with st.expander("Time-based tracking parameters", expanded=True):
+            timing = param_sliders("timing", TimingParams)
 
     with st.expander("Plant (the truth)"):
         plant = param_sliders("plant", PlantParams)
@@ -114,6 +144,8 @@ def _sidebar() -> Setup:
     model_changes = [] if matches else changed_settings(model, shared)
     changes = [
         *tuned,
+        *(["delay compensation"] if delay_compensation else []),
+        *(["time-based tracking", *changed_settings(timing)] if timing else []),
         *changed_settings(path_params),
         *changed_settings(plant),
         *(f"model {change}" for change in model_changes),
@@ -124,7 +156,7 @@ def _sidebar() -> Setup:
     if isinstance(path_params, Spline) and path_params != Spline():
         changes.append("custom waypoints")
     return Setup(
-        Scenario(path_params.build(), plant, model, noise, start, sim),  # type: ignore[attr-defined]
+        Scenario(path_params.build(), plant, model, noise, start, sim, delay_compensation, timing),  # type: ignore[attr-defined]
         path_name, controller, controller_params, observer, observer_params, metric_params,
         changes, "hand-tuned" if tuned else "default",
     )  # fmt: skip
@@ -140,7 +172,7 @@ def _pin_controls(setup: Setup, run: RunResult) -> None:
 
     def add() -> None:
         extra = "".join(f", {change}" for change in setup.changes[:3]) + (", ..." if len(setup.changes) > 3 else "")
-        label = f"Pin {free[0]}: {setup.controller} on {setup.path_name}{extra}"
+        label = f"Pin {free[0]}: {setup.controller} + {setup.observer} on {setup.path_name}{extra}"
         pins.append(Pin(label, free[0], run, setup.changes, setup.tuning))
 
     columns = st.columns(len(RUN_COLORS) + 1)
@@ -187,7 +219,7 @@ def _results(setup: Setup) -> None:
             f"(limit {plant.kappa_rate_max:g})."
         )
 
-    headline = ("rms_lateral", "max_lateral", "overshoot", "settling_distance", "steering_variation")
+    headline = ("rms_lateral", "max_lateral", "overshoot", "steering_variation", "completion_time")
     for column, key in zip(st.columns(len(headline)), headline):
         name, unit = METRIC_LABELS[key]
         text = _show(getattr(metrics, key))

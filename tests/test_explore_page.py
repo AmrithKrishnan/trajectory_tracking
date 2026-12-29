@@ -6,6 +6,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 import path_tracking_lab.ui
+from path_tracking_lab.controllers import CONTROLLERS
 from path_tracking_lab.paths import PATHS
 
 APP = Path(path_tracking_lab.ui.__file__).with_name("app.py")
@@ -86,3 +87,26 @@ def test_pinned_run_stays_while_settings_change(app):
 def test_estimates_view(app):
     app.segmented_control(key="view").set_value("True vs estimated").run()
     assert not app.exception
+
+
+@pytest.mark.parametrize("group", [0, 1, 2, 3])
+def test_every_controller_and_observer_works_on_the_page(app, group):
+    for controller in list(CONTROLLERS)[group::4]:
+        app.selectbox(key="controller").set_value(controller).run()
+        assert not app.exception and app.metric, controller
+        assert ("raw" in app.selectbox(key="observer").options) == (not CONTROLLERS[controller].needs)
+    for observer in app.selectbox(key="observer").options:
+        app.selectbox(key="observer").set_value(observer).run()
+        assert not app.exception and app.metric, observer
+
+
+def test_delay_compensation_and_timing_switches(app):
+    before = metric(app, "RMS lateral error")
+    app.toggle(key="delay_compensation").set_value(True).run()
+    assert metric(app, "RMS lateral error") != before
+    app.toggle(key="timing").set_value(True).run()
+    assert not app.exception
+    assert app.table[0].value.loc["RMS timing error along the path [m]", "Current run"] != "n/a"
+    assert "delay compensation" in app.table[0].value.loc["Changed settings", "Current run"]
+    app.button(key="reset").click().run()
+    assert metric(app, "RMS lateral error") == before

@@ -62,13 +62,17 @@ def _line(x: Array, y: Array, name: str, color: str, unit: str, **options) -> go
 def plot_runs(runs: Sequence[PlottedRun], against_distance: bool = False) -> go.Figure:
     """Path driven, both errors and steering, with any number of runs overlaid.
 
+    A speed plot is added when any run changes its speed.
+
     Later runs are drawn on top. The horizontal axis of the right-hand plots is
     time, or distance along the path if `against_distance` is set.
     """
+    show_speed = any(np.ptp(item.run.v) > 1e-6 for item in runs)
+    rows = 4 if show_speed else 3
     fig = make_subplots(
-        rows=3,
+        rows=rows,
         cols=2,
-        specs=[[{"rowspan": 3}, {}], [None, {}], [None, {}]],
+        specs=[[{"rowspan": rows}, {}], *[[None, {}]] * (rows - 1)],
         column_widths=[0.42, 0.58],
         horizontal_spacing=0.08,
         vertical_spacing=0.09,
@@ -77,6 +81,7 @@ def plot_runs(runs: Sequence[PlottedRun], against_distance: bool = False) -> go.
             "Lateral error (positive = left of path)",
             "Heading error",
             "Curvature: actual (thick), commanded (thin), path (dashed)",
+            *(["Speed"] if show_speed else []),
         ),
     )
 
@@ -122,6 +127,8 @@ def plot_runs(runs: Sequence[PlottedRun], against_distance: bool = False) -> go.
             _line(horizontal, run.u, name, color, "1/m commanded", width=1, opacity=0.5, **hidden), row=3, col=2
         )
         fig.add_trace(_line(horizontal, run.kappa, name, color, "1/m actual", **hidden), row=3, col=2)
+        if show_speed:
+            fig.add_trace(_line(horizontal, run.v, name, color, "m/s", **hidden), row=4, col=2)
 
     # Equal scales, except on nearly straight paths where that would flatten the plot.
     if all(np.ptp(r.scenario.path.y[r.scenario.path.on_path]) > 0.05 * r.scenario.path.length for r in drawn):
@@ -130,11 +137,11 @@ def plot_runs(runs: Sequence[PlottedRun], against_distance: bool = False) -> go.
         fig.layout.annotations[0].text = "Path driven (y axis stretched)"
     fig.update_xaxes(title_text="x [m]", row=1, col=1)
     fig.update_yaxes(title_text="y [m]", row=1, col=1)
-    for row, unit in enumerate(("m", "deg", "1/m"), start=1):
+    for row, unit in enumerate(("m", "deg", "1/m", "m/s")[:rows], start=1):
         fig.update_yaxes(title_text=unit, row=row, col=2)
         fig.update_xaxes(matches="x2", row=row, col=2)
-    fig.update_xaxes(title_text="distance along path [m]" if against_distance else "time [s]", row=3, col=2)
-    _style(fig, height=720)
+    fig.update_xaxes(title_text="distance along path [m]" if against_distance else "time [s]", row=rows, col=2)
+    _style(fig, height=720 if rows == 3 else 900)
     return fig
 
 
