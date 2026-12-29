@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
@@ -39,7 +40,7 @@ class StartParams:
 
 @dataclass(frozen=True)
 class SimParams:
-    dt: float = param(0.05, 0.005, 0.1, "s", "Plant integration step")
+    dt: float = param(0.05, 0.005, 0.1, "s", "Largest plant integration step. Shortened if needed so that a whole number fits in one control period")
     control_period: float = param(0.2, 0.05, 2.0, "s", "Time between controller updates")
     diverged_at: float = param(5.0, 1.0, 20.0, "m", "Lateral error at which a run counts as diverged")
     arrival_tolerance: float = param(0.5, 0.05, 5.0, "m", "Largest lateral error at the end that still counts as arriving")
@@ -89,15 +90,30 @@ class RunResult:
     compute_time: Array  # s of observer + projection + controller
 
 
+def run_algorithm(
+    scenario: Scenario,
+    controller: type[Controller],
+    controller_params: Any,
+    observer: type[Observer],
+    observer_params: Any,
+) -> RunResult:
+    """Build the parts with the scenario's model and control period, then simulate."""
+    period = scenario.sim.control_period
+    return simulate(
+        scenario,
+        controller(controller_params, scenario.model, period),
+        observer(observer_params, scenario.model, period),
+    )
+
+
 def simulate(scenario: Scenario, controller: Controller, observer: Observer) -> RunResult:
     missing = controller.needs - observer.provides
     if missing:
         raise ValueError(f"{controller.name} needs {sorted(missing)}, which observer {observer.name} does not provide")
 
     sc, sim, path = scenario, scenario.sim, scenario.path
-    substeps = round(sim.control_period / sim.dt)
-    if substeps < 1 or not math.isclose(substeps * sim.dt, sim.control_period, rel_tol=1e-9):
-        raise ValueError("control_period must be a whole multiple of dt")
+    substeps = math.ceil(sim.control_period / sim.dt - 1e-9)
+    dt = sim.control_period / substeps
     for part in (controller, observer):
         if not math.isclose(part.dt, sim.control_period, rel_tol=1e-9):
             raise ValueError(f"{part.name} was built for a period of {part.dt} s, not {sim.control_period} s")
@@ -106,7 +122,7 @@ def simulate(scenario: Scenario, controller: Controller, observer: Observer) -> 
     offset = sc.start.lateral_offset
     plant = Plant(
         sc.plant,
-        sim.dt,
+        dt,
         x=origin.x - offset * math.sin(origin.psi),
         y=origin.y + offset * math.cos(origin.psi),
         psi=origin.psi + math.radians(sc.start.heading_offset_deg),

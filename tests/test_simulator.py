@@ -8,7 +8,7 @@ from path_tracking_lab.controllers.pure_pursuit import PurePursuit, PurePursuitP
 from path_tracking_lab.metrics import compute_metrics
 from path_tracking_lab.observers.raw import RawMeasurements, RawParams
 from path_tracking_lab.paths import Circle, Clothoid, SCurve, Straight
-from path_tracking_lab.plotting import plot_run
+from path_tracking_lab.plotting import PlottedRun, plot_runs
 from path_tracking_lab.simulator import NoiseParams, Scenario, SimParams, StartParams, simulate
 from path_tracking_lab.status import Status
 
@@ -74,9 +74,11 @@ def test_missing_estimate_is_refused():
         simulate(sc, NeedsKappa(PurePursuitParams(), sc.model, 0.2), RawMeasurements(RawParams(), sc.model, 0.2))
 
 
-def test_control_period_must_fit_the_integration_step():
-    with pytest.raises(ValueError, match="multiple"):
-        drive(Scenario(LINE, sim=SimParams(control_period=0.13)), 5.0)
+def test_integration_step_adapts_to_any_control_period():
+    """0.13 s is not a multiple of 0.05 s. The logged times must still be true times."""
+    run = drive(Scenario(LINE, noise=QUIET, sim=SimParams(control_period=0.13)), 5.0)
+    assert run.t[1] == pytest.approx(0.13)
+    assert run.x[1] - run.x[0] == pytest.approx(0.5 * 0.13, rel=1e-6)
 
 
 def test_metrics():
@@ -94,6 +96,7 @@ def test_metrics():
     assert cutting.curve_error > 0.05
 
 
-def test_plot_title_shows_the_status():
-    figure = plot_run(drive(Scenario(LINE, start=OFFSET), 2.0))
-    assert "DIVERGED" in figure.layout.title.text
+def test_plot_marks_failed_runs():
+    runs = [PlottedRun("bad", drive(Scenario(LINE, start=OFFSET), 2.0)), PlottedRun("good", drive(Scenario(LINE), 5.0))]
+    names = {trace.name for trace in plot_runs(runs).data}
+    assert "bad: DIVERGED" in names and "good" in names

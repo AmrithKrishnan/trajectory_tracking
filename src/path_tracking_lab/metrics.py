@@ -7,11 +7,15 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from path_tracking_lab.params import param
 from path_tracking_lab.simulator import RunResult
 from path_tracking_lab.status import Status
 
-SETTLING_BAND = 0.1  # m
-CURVE_THRESHOLD = 0.01  # 1/m; anything tighter counts as a curve
+
+@dataclass(frozen=True)
+class MetricParams:
+    settling_band: float = param(0.1, 0.01, 1.0, "m", "Lateral error that counts as settled")
+    curve_threshold: float = param(0.01, 0.001, 0.1, "1/m", "Path curvature above which it counts as a curve")
 
 
 @dataclass(frozen=True)
@@ -24,7 +28,7 @@ class Metrics:
     rms_heading_deg: float
     curve_error: float  # m, mean error in curves; positive = inside = cutting the corner
     overshoot: float  # m past the path after an initial offset
-    settling_distance: float  # m along the path until the error stays within SETTLING_BAND
+    settling_distance: float  # m along the path until the error stays within the settling band
     steering_variation: float  # 1/m, sum of |change in command|
     saturated_percent: float  # % of time the command was at its limit
     rate_limited_percent: float  # % of time the steering was at its rate limit
@@ -33,15 +37,33 @@ class Metrics:
     compute_p99_ms: float
 
 
-def compute_metrics(run: RunResult) -> Metrics:
+# Name and unit for display, in the same order as Metrics.
+METRIC_LABELS = {
+    "status": ("Status", ""),
+    "rms_lateral": ("RMS lateral error", "m"),
+    "max_lateral": ("Max lateral error", "m"),
+    "rms_heading_deg": ("RMS heading error", "deg"),
+    "curve_error": ("Mean error in curves (+ = inside)", "m"),
+    "overshoot": ("Overshoot", "m"),
+    "settling_distance": ("Settling distance", "m"),
+    "steering_variation": ("Total steering variation", "1/m"),
+    "saturated_percent": ("Command saturated", "% of time"),
+    "rate_limited_percent": ("Steering rate limited", "% of time"),
+    "completion_time": ("Completion time", "s"),
+    "compute_mean_ms": ("Compute time per step, mean", "ms"),
+    "compute_p99_ms": ("Compute time per step, 99th percentile", "ms"),
+}
+
+
+def compute_metrics(run: RunResult, params: MetricParams = MetricParams()) -> Metrics:
     e = run.lateral_error
-    in_curve = np.abs(run.kappa_ref) > CURVE_THRESHOLD
+    in_curve = np.abs(run.kappa_ref) > params.curve_threshold
     finished = run.status in (Status.OK, Status.OSCILLATING)
 
     start = run.scenario.start.lateral_offset
     overshoot = max(0.0, float((-math.copysign(1, start) * e).max())) if start else math.nan
 
-    outside = np.flatnonzero(np.abs(e) > SETTLING_BAND)
+    outside = np.flatnonzero(np.abs(e) > params.settling_band)
     if not finished or (len(outside) and outside[-1] == len(e) - 1):
         settling = math.nan
     else:

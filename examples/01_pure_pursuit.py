@@ -12,7 +12,7 @@ from path_tracking_lab.metrics import compute_metrics
 from path_tracking_lab.observers.raw import RawMeasurements, RawParams
 from path_tracking_lab.paths import PATHS
 from path_tracking_lab.plant import PlantParams
-from path_tracking_lab.plotting import plot_run
+from path_tracking_lab.plotting import PlottedRun, plot_runs
 from path_tracking_lab.simulator import NoiseParams, Scenario, StartParams, simulate
 
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -40,7 +40,7 @@ run = simulate(
 for name, value in asdict(compute_metrics(run)).items():
     print(f"{name:22} {value if isinstance(value, str) else format(value, '.4g')}")
 
-figure = plot_run(run)
+figure = plot_runs([PlottedRun("this run", run)])
 if args.save:
     figure.write_html(args.save)
 else:

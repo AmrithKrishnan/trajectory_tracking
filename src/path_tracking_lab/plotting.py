@@ -1,59 +1,126 @@
-"""Plotly figures. Returns figures only, so any front end can show them."""
+"""Plotly figures. Returns figures only, so any front end can show them.
+
+Colour always identifies the run. Within one run, line style tells signals apart.
+"""
 
 from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
 
 import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
+from path_tracking_lab.paths import Array
 from path_tracking_lab.simulator import RunResult
+from path_tracking_lab.status import Status
 
-# Colours follow the signal, in every figure.
-ACTUAL = "#257de0"
-COMMAND = "#f47230"
+# Chosen to stay distinguishable with colour-blind vision. Keep the order.
+RUN_COLORS = ("#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac")
 REFERENCE = "#8a8a8a"
 INK = "#191919"
 MUTED = "#666666"
 GRID = "#e6e6e6"
 
 
-def plot_run(run: RunResult) -> go.Figure:
-    """One run: the path driven, both errors, and steering."""
+@dataclass(frozen=True)
+class PlottedRun:
+    label: str
+    run: RunResult
+    color: str = RUN_COLORS[0]
+
+    @property
+    def name(self) -> str:
+        """The label, plus the status unless the run is fine."""
+        status = self.run.status
+        return self.label if status is Status.OK else f"{self.label}: {status.value.upper()}"
+
+
+def _style(fig: go.Figure, height: int) -> None:
+    fig.update_xaxes(gridcolor=GRID, zeroline=False, tickfont_color=MUTED)
+    fig.update_yaxes(gridcolor=GRID, zerolinecolor="#bbbbbb", tickfont_color=MUTED)
+    fig.update_annotations(font_size=14)
+    fig.update_layout(
+        hovermode="x unified",
+        plot_bgcolor="white",
+        paper_bgcolor="white",
+        font={"color": INK, "family": "system-ui, sans-serif"},
+        legend={"orientation": "h", "yanchor": "bottom", "y": 1.06, "x": 0},
+        height=height,
+        margin={"l": 60, "r": 20, "t": 90, "b": 50},
+    )
+
+
+def _line(x: Array, y: Array, name: str, color: str, unit: str, **options) -> go.Scatter:  # type: ignore[no-untyped-def]
+    style = {"color": color, "width": options.pop("width", 2), "dash": options.pop("dash", "solid")}
+    return go.Scatter(
+        x=x, y=y, name=name, mode="lines", line=style, legendgroup=name, hovertemplate=f"%{{y:.3f}} {unit}", **options
+    )
+
+
+def plot_runs(runs: Sequence[PlottedRun], against_distance: bool = False) -> go.Figure:
+    """Path driven, both errors and steering, with any number of runs overlaid.
+
+    Later runs are drawn on top. The horizontal axis of the right-hand plots is
+    time, or distance along the path if `against_distance` is set.
+    """
     fig = make_subplots(
         rows=3,
         cols=2,
         specs=[[{"rowspan": 3}, {}], [None, {}], [None, {}]],
-        column_widths=[0.45, 0.55],
-        horizontal_spacing=0.09,
-        vertical_spacing=0.1,
-        subplot_titles=("Path driven", "Lateral error (positive = left of path)", "Heading error", "Steering curvature"),
+        column_widths=[0.42, 0.58],
+        horizontal_spacing=0.08,
+        vertical_spacing=0.09,
+        subplot_titles=(
+            "Path driven",
+            "Lateral error (positive = left of path)",
+            "Heading error",
+            "Curvature: actual (thick), commanded (thin), path (dashed)",
+        ),
     )
-    path = run.scenario.path
-    # Drawing every 2 cm sample would be slow and look no different.
-    points = np.arange(path.on_path.start, path.on_path.stop)[::10]
 
-    def line(x, y, name, color, row, col, unit, dash="solid", legend=False):  # type: ignore[no-untyped-def]
+    drawn: list[RunResult] = []
+    for item in runs:
+        run, path = item.run, item.run.scenario.path
+        # Runs usually share a path; draw each different one only once.
+        if any(path.x.shape == r.scenario.path.x.shape and np.array_equal(path.x, r.scenario.path.x)
+               and np.array_equal(path.y, r.scenario.path.y) for r in drawn):  # fmt: skip
+            continue
+        points = np.arange(path.on_path.start, path.on_path.stop)[::10]  # every 20 cm is plenty
         fig.add_trace(
-            go.Scatter(
-                x=x, y=y, name=name, mode="lines", showlegend=legend, legendgroup=name,
-                line={"color": color, "width": 2, "dash": dash},
-                hovertemplate=f"%{{y:.3f}} {unit}",
-            ),
-            row=row, col=col,
+            _line(path.x[points], path.y[points], "reference path", REFERENCE, "m", showlegend=not drawn, dash="dash"),
+            row=1, col=1,
         )  # fmt: skip
+        horizontal = run.s if against_distance else run.t
+        fig.add_trace(
+            _line(horizontal, run.kappa_ref, "reference path", REFERENCE, "1/m", showlegend=False, dash="dash"),
+            row=3, col=2,
+        )  # fmt: skip
+        drawn.append(run)
 
-    line(path.x[points], path.y[points], "reference path", REFERENCE, 1, 1, "m", "dash", legend=True)
-    line(run.x, run.y, "actual", ACTUAL, 1, 1, "m", legend=True)
-    line(run.t, run.lateral_error, "actual", ACTUAL, 1, 2, "m")
-    line(run.t, np.degrees(run.heading_error), "actual", ACTUAL, 2, 2, "deg")
-    line(run.t, run.u, "commanded", COMMAND, 3, 2, "1/m", legend=True)
-    line(run.t, run.kappa, "actual", ACTUAL, 3, 2, "1/m")
-    line(run.t, run.kappa_ref, "reference path", REFERENCE, 3, 2, "1/m", "dash")
+    for item in runs:
+        run, name, color = item.run, item.name, item.color
+        horizontal = run.s if against_distance else run.t
+        fig.add_trace(_line(run.x, run.y, name, color, "m"), row=1, col=1)
+        if run.status not in (Status.OK, Status.OSCILLATING):
+            fig.add_trace(
+                go.Scatter(
+                    x=run.x[-1:], y=run.y[-1:], mode="markers", name=name, legendgroup=name, showlegend=False,
+                    marker={"symbol": "x", "size": 12, "color": color}, hovertemplate=run.status.value,
+                ),
+                row=1, col=1,
+            )  # fmt: skip
+        hidden = {"showlegend": False}
+        fig.add_trace(_line(horizontal, run.lateral_error, name, color, "m", **hidden), row=1, col=2)
+        fig.add_trace(_line(horizontal, np.degrees(run.heading_error), name, color, "deg", **hidden), row=2, col=2)
+        fig.add_trace(
+            _line(horizontal, run.u, name, color, "1/m commanded", width=1, opacity=0.5, **hidden), row=3, col=2
+        )
+        fig.add_trace(_line(horizontal, run.kappa, name, color, "1/m actual", **hidden), row=3, col=2)
 
-    fig.update_xaxes(gridcolor=GRID, zeroline=False, tickfont_color=MUTED)
-    fig.update_yaxes(gridcolor=GRID, zerolinecolor="#bbbbbb", tickfont_color=MUTED)
-    # Equal scales, except on a nearly straight path where that would flatten the plot.
-    if np.ptp(path.y[path.on_path]) > 0.05 * path.length:
+    # Equal scales, except on nearly straight paths where that would flatten the plot.
+    if all(np.ptp(r.scenario.path.y[r.scenario.path.on_path]) > 0.05 * r.scenario.path.length for r in drawn):
         fig.update_yaxes(scaleanchor="x", scaleratio=1, row=1, col=1)
     else:
         fig.layout.annotations[0].text = "Path driven (y axis stretched)"
@@ -62,15 +129,43 @@ def plot_run(run: RunResult) -> go.Figure:
     for row, unit in enumerate(("m", "deg", "1/m"), start=1):
         fig.update_yaxes(title_text=unit, row=row, col=2)
         fig.update_xaxes(matches="x2", row=row, col=2)
-    fig.update_xaxes(title_text="time [s]", row=3, col=2)
-    fig.update_layout(
-        title=f"{run.controller} with {run.observer} measurements: {run.status.value.upper()}",
-        hovermode="x unified",
-        plot_bgcolor="white",
-        paper_bgcolor="white",
-        font={"color": INK, "family": "system-ui, sans-serif"},
-        legend={"orientation": "h", "y": -0.1},
-        height=720,
-        margin={"l": 60, "r": 30, "t": 90, "b": 60},
+    fig.update_xaxes(title_text="distance along path [m]" if against_distance else "time [s]", row=3, col=2)
+    _style(fig, height=720)
+    return fig
+
+
+def plot_estimates(run: RunResult, against_distance: bool = False) -> go.Figure:
+    """True against estimated states on the left, their difference on the right."""
+    horizontal = run.s if against_distance else run.t
+    bias = np.full_like(run.t, run.scenario.plant.d)
+    states = (
+        ("x", "m", run.x, run.x_est),
+        ("y", "m", run.y, run.y_est),
+        ("Heading", "deg", np.degrees(run.psi), np.degrees(run.psi_est)),
+        ("Curvature", "1/m", run.kappa, run.kappa_est),
+        ("Curvature bias d", "1/m", bias, run.d_est),
     )
+    titles = [title for name, *_ in states for title in (name, f"{name}: estimate minus truth")]
+    fig = make_subplots(rows=len(states), cols=2, subplot_titles=titles, vertical_spacing=0.06, horizontal_spacing=0.08)
+    for row, (_, unit, truth, estimate) in enumerate(states, start=1):
+        first = {"showlegend": row == 1}
+        fig.add_trace(_line(horizontal, estimate, "estimated", RUN_COLORS[1], unit, **first), row=row, col=1)
+        fig.add_trace(_line(horizontal, truth, "true", RUN_COLORS[0], unit, **first), row=row, col=1)
+        fig.update_yaxes(title_text=unit, row=row, col=1)
+        if np.isnan(estimate).all():
+            # Draw an invisible line so that the empty panel still has axes.
+            fig.add_trace(go.Scatter(x=horizontal, y=bias * 0, opacity=0, showlegend=False, hoverinfo="skip"), row=row, col=2)
+            fig.add_annotation(text="not estimated by this observer", showarrow=False, font_color=MUTED,
+                               x=0.5, y=0.7, xref="x domain", yref="y domain", row=row, col=2)  # fmt: skip
+        else:
+            fig.add_trace(
+                _line(horizontal, estimate - truth, "difference", MUTED, unit, width=1.5, **first), row=row, col=2
+            )
+    # Autoscaling a constant gives +-1, which would make a real bias look like zero.
+    largest = np.nanmax(np.abs(np.concatenate([bias, run.d_est])))
+    fig.update_yaxes(range=[-1.5 * max(largest, 0.002), 1.5 * max(largest, 0.002)], row=len(states), col=1)
+    fig.update_xaxes(matches="x")
+    for col in (1, 2):
+        fig.update_xaxes(title_text="distance along path [m]" if against_distance else "time [s]", row=len(states), col=col)
+    _style(fig, height=1000)
     return fig

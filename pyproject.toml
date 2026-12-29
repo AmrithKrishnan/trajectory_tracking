@@ -11,7 +11,11 @@ requires-python = ">=3.11"
 dependencies = ["numpy>=1.26", "scipy>=1.11", "plotly>=5.20"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+ui = ["streamlit>=1.52"]
+dev = ["pytest>=8", "path-tracking-lab[ui]"]
+
+[project.scripts]
+path-lab = "path_tracking_lab.ui.launch:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

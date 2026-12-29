@@ -85,3 +85,17 @@ def test_every_slider_is_fully_described():
     for cls in PATHS.values():
         for spec in specs(cls):
             assert spec.low <= spec.default <= spec.high and spec.description
+
+
+def test_every_slider_can_reach_its_default():
+    from path_tracking_lab.controllers import CONTROLLERS
+    from path_tracking_lab.metrics import MetricParams
+    from path_tracking_lab.plant import ModelParams
+    from path_tracking_lab.simulator import NoiseParams, SimParams, StartParams
+
+    groups = [PlantParams, ModelParams, NoiseParams, StartParams, SimParams, MetricParams, *PATHS.values()]
+    for params in [*groups, *(c.Params for c in CONTROLLERS.values())]:
+        for spec in specs(params):
+            positions = (spec.default - spec.low) / spec.step
+            assert positions == pytest.approx(round(positions), abs=1e-6), spec.name
+            assert round(spec.step, spec.decimals) == spec.step, spec.name
