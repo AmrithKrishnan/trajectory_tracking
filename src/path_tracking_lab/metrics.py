@@ -33,6 +33,7 @@ class Metrics:
     saturated_percent: float  # % of time the command was at its limit
     rate_limited_percent: float  # % of time the steering was at its rate limit
     completion_time: float  # s
+    rms_timing: float  # m along the path; only with time-based tracking
     compute_mean_ms: float
     compute_p99_ms: float
 
@@ -50,6 +51,7 @@ METRIC_LABELS = {
     "saturated_percent": ("Command saturated", "% of time"),
     "rate_limited_percent": ("Steering rate limited", "% of time"),
     "completion_time": ("Completion time", "s"),
+    "rms_timing": ("RMS timing error along the path", "m"),
     "compute_mean_ms": ("Compute time per step, mean", "ms"),
     "compute_p99_ms": ("Compute time per step, 99th percentile", "ms"),
 }
@@ -81,6 +83,7 @@ def compute_metrics(run: RunResult, params: MetricParams = MetricParams()) -> Me
         saturated_percent=float(100 * np.mean(np.abs(run.u) >= run.scenario.model.u_max - 1e-12)),
         rate_limited_percent=float(100 * run.rate_limited.mean()),
         completion_time=float(run.t[-1] + run.scenario.sim.control_period) if finished else math.nan,
+        rms_timing=float(np.sqrt(np.mean(run.timing_error**2))),
         compute_mean_ms=float(1e3 * run.compute_time.mean()),
         compute_p99_ms=float(1e3 * np.percentile(run.compute_time, 99)),
     )

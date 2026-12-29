@@ -63,3 +63,7 @@ class Controller(ABC):
     @abstractmethod
     def step(self, estimate: Estimate, preview: PathPreview) -> float:
         """Return the wanted curvature in 1/m. Limits are applied afterwards."""
+
+    def speed_request(self) -> float | None:
+        """Wanted speed in m/s, asked after each step. None means the normal speed."""
+        return None

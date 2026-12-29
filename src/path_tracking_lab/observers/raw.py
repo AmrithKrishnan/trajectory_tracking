@@ -20,4 +20,4 @@ class RawMeasurements(Observer):
         pass
 
     def step(self, measurement: Measurement, u_applied: float) -> Estimate:
-        return Estimate(*measurement, v=self.model.v)
+        return Estimate(*measurement)

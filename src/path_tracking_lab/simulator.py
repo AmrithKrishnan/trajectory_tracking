@@ -1,7 +1,7 @@
 """Runs one controller on one path. Knows nothing about any user interface.
 
 Each control step:
-    measure -> observer -> projection -> controller -> clamp -> plant
+    measure -> observer -> (delay prediction) -> projection -> controller -> clamp -> plant
 The plant is then integrated with its own smaller step until the next control
 step. The command is held constant in between, as on a real controller.
 """
@@ -20,6 +20,7 @@ from path_tracking_lab.observers.base import Measurement, Observer
 from path_tracking_lab.params import param
 from path_tracking_lab.paths import Array, Path
 from path_tracking_lab.plant import ModelParams, Plant, PlantParams, clamp
+from path_tracking_lab.prediction import DelayPredictor
 from path_tracking_lab.projection import Projector
 from path_tracking_lab.status import Status, is_oscillating
 
@@ -48,6 +49,27 @@ class SimParams:
 
 
 @dataclass(frozen=True)
+class TimingParams:
+    """Optional time-based tracking: be at the right place at the right time.
+
+    Path following only asks "am I on the line?". Time-based tracking also asks
+    "am I at the point where I should be by now?". That second question can only
+    be answered by changing speed, so this mode adds a simple speed loop. The
+    steering controller stays the same.
+    """
+
+    gain: float = param(0.1, 0.0, 0.5, "1/s", "Extra speed per metre behind the moving reference")
+    head_start: float = param(2.0, -10.0, 10.0, "m", "How far ahead of the vehicle the reference starts")
+
+    def reference(self, t: float, v: float) -> float:
+        """Arc length where the vehicle should be at time t."""
+        return self.head_start + v * t
+
+    def speed_request(self, t: float, s: float, v: float) -> float:
+        return max(0.0, v + self.gain * (self.reference(t, v) - s))
+
+
+@dataclass(frozen=True)
 class Scenario:
     """Everything about a run except the algorithm being tested.
 
@@ -60,6 +82,8 @@ class Scenario:
     noise: NoiseParams = field(default_factory=NoiseParams)
     start: StartParams = field(default_factory=StartParams)
     sim: SimParams = field(default_factory=SimParams)
+    delay_compensation: bool = False
+    timing: TimingParams | None = None  # None means plain path following
 
 
 @dataclass(frozen=True)
@@ -75,10 +99,12 @@ class RunResult:
     y: Array
     psi: Array
     kappa: Array
+    v: Array
     s: Array
     lateral_error: Array
     heading_error: Array
     kappa_ref: Array
+    timing_error: Array  # m behind the moving reference; nan without time-based tracking
     u: Array  # clamped command
     u_wanted: Array  # before clamping
     rate_limited: Array  # 1 where the steering was at its rate limit
@@ -130,6 +156,8 @@ def simulate(scenario: Scenario, controller: Controller, observer: Observer) -> 
     )
 
     max_steps = math.ceil(sim.timeout_factor * path.length / sc.plant.v / sim.control_period)
+    # A wrong assumed speed acts like a speed sensor with a scale error.
+    speed_scale = sc.model.v / sc.plant.v
     # All noise is drawn up front and looked up by time step. Every algorithm
     # therefore sees the same noise, whatever it does.
     rng = np.random.default_rng(sc.noise.seed)
@@ -138,6 +166,7 @@ def simulate(scenario: Scenario, controller: Controller, observer: Observer) -> 
 
     controller.reset()
     observer.reset()
+    predictor = DelayPredictor(sc.model, sim.control_period) if sc.delay_compensation else None
     # Separate projectors: one follows the true position, for scoring only. The
     # other follows the estimate and is all the controller gets.
     true_projector, estimated_projector = Projector(path), Projector(path)
@@ -146,27 +175,36 @@ def simulate(scenario: Scenario, controller: Controller, observer: Observer) -> 
     log: list[tuple[float, ...]] = []
     u = 0.0
     for k in range(max_steps):
-        truth = true_projector.update(plant.x, plant.y, plant.psi)
+        t = k * sim.control_period
+        true = plant.motion
+        truth = true_projector.update(true.x, true.y, true.psi)
         if truth.s >= path.length:
             arrived = abs(truth.lateral_error) <= sim.arrival_tolerance
             status = Status.OK if arrived else Status.OFF_PATH
             break
 
         nx, ny, npsi = noise[k]
-        measurement = Measurement(plant.x + nx, plant.y + ny, plant.psi + npsi)
+        measurement = Measurement(true.x + nx, true.y + ny, true.psi + npsi, plant.v * speed_scale)
 
         started = time.perf_counter()
         est = observer.step(measurement, u)
-        here = estimated_projector.update(est.x, est.y, est.psi)
-        u_wanted = controller.step(est, PathPreview(path, here))
+        seen = predictor.step(est, u) if predictor else est
+        here = estimated_projector.update(seen.x, seen.y, seen.psi)
+        u_wanted = controller.step(seen, PathPreview(path, here))
+        v_request = controller.speed_request()
+        if sc.timing:
+            # Judge timing by where we are now, not by the predicted position.
+            catch_up = sc.timing.speed_request(t, here.s - seen.v * seen.lead, sc.model.v)
+            v_request = catch_up if v_request is None else min(v_request, catch_up)
         compute_time = time.perf_counter() - started
 
         failed = not math.isfinite(u_wanted) or abs(truth.lateral_error) > sim.diverged_at
         # A non-finite wish must not reach the plant; the run ends here anyway.
         u = clamp(u_wanted, sc.model.u_max) if math.isfinite(u_wanted) else 0.0
         log.append((
-            k * sim.control_period, plant.x, plant.y, plant.psi, plant.kappa,
+            t, true.x, true.y, true.psi, true.kappa, plant.v,
             truth.s, truth.lateral_error, truth.heading_error, truth.kappa_ref,
+            sc.timing.reference(t, sc.plant.v) - truth.s if sc.timing else math.nan,
             u, u_wanted, float(plant.rate_limited),
             est.x, est.y, est.psi,
             math.nan if est.kappa is None else est.kappa,
@@ -176,11 +214,12 @@ def simulate(scenario: Scenario, controller: Controller, observer: Observer) -> 
         if failed:
             status = Status.DIVERGED
             break
+        v_true_request = None if v_request is None else v_request / speed_scale
         for _ in range(substeps):
-            plant.step(u)
+            plant.step(u, v_true_request)
 
     columns = np.array(log).T
-    t, lateral_error = columns[0], columns[6]
-    if status is Status.OK and is_oscillating(t, lateral_error, sc.plant.tau + sc.plant.Td):
+    t_log, lateral_error = columns[0], columns[7]
+    if status is Status.OK and is_oscillating(t_log, lateral_error, sc.plant.tau + sc.plant.Td):
         status = Status.OSCILLATING
     return RunResult(sc, controller.name, observer.name, status, *columns)

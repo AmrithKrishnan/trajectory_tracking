@@ -13,6 +13,7 @@ class Measurement(NamedTuple):
     x: float
     y: float
     psi: float
+    v: float  # speed reading
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,7 @@ class Estimate:
     v: float
     kappa: float | None = None
     d: float | None = None
+    lead: float = 0.0  # s, how far this state lies in the future (delay compensation)
 
 
 class Observer(ABC):
